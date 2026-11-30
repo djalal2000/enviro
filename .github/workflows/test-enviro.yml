@@ -9,6 +9,20 @@ jobs:
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    services:
+      influx:
+        image: influxdb:2.7
+        ports:
+          - 8086:8086
+        env:
+          DOCKER_INFLUXDB_INIT_MODE: setup
+          DOCKER_INFLUXDB_INIT_USERNAME: runner
+          DOCKER_INFLUXDB_INIT_PASSWORD: ephemeral-runner-password
+          DOCKER_INFLUXDB_INIT_ORG: test
+          DOCKER_INFLUXDB_INIT_BUCKET: environment
+          DOCKER_INFLUXDB_INIT_ADMIN_TOKEN: ephemeral-runner-token
+    env:
+      PEMESA_TEST_INFLUX: "1"
     steps:
       - uses: actions/checkout@v4
         with:

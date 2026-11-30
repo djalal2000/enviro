@@ -14,7 +14,16 @@ from async_enviroplus import enviro_sensors
 from delivery import StationDelivery
 from spool import Spool
 from servers import * # Importing the servers module for MQTT broker configuration
-from display import display_message, close_display  # Importing the display function
+def update_display(message=None, color=None):
+    try:
+        from display import close_display, display_message
+        if message is None:
+            close_display()
+        else:
+            display_message(message, color=color)
+    except Exception as error:
+        logging.warning("LCD unavailable: %s", error)
+
 
 BLUE = (0, 0, 255)
 RED = (255, 0, 0)
@@ -35,11 +44,10 @@ shutdown_event = asyncio.Event()
 def handle_signal(sig, frame):
     """Signal handler to initiate graceful shutdown."""
     logging.info(f"\nReceived signal {sig}, initiating shutdown...")
-    display_message("Stopping...", color=BLUE)  # Display shutdown message
     shutdown_event.set()
 
 async def main():
-    display_message("Starting...", color=BLUE)  # Display startup message
+    update_display("Starting...", color=BLUE)  # Display startup message
 
     # Set up signal handlers for graceful shutdown
     signal.signal(signal.SIGINT, handle_signal)  # Handle Ctrl+C
@@ -49,7 +57,7 @@ async def main():
     queue = Spool("enviro")
     delivery = StationDelivery(queue)
     try:
-        display_message("Running", color=GREEN)
+        update_display("Running", color=GREEN)
         await asyncio.gather(
             enviro_sensors(delivery, room_id, shutdown_event),
             proximity_sensor(delivery, room_id, shutdown_event),
@@ -69,6 +77,6 @@ if __name__ == "__main__":
         # This might still catch the initial Ctrl+C if it happens before the loop starts
         logging.info("KeyboardInterrupt caught, shutting down gracefully...")
     finally:
-        close_display()
+        update_display()
         logging.info("Script finished.")
 
