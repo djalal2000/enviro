@@ -1,0 +1,42 @@
+# Format "line protocol" de influxDB
+# cf. https://docs.influxdata.com/influxdb/v2.0/reference/syntax/line-protocol/
+# Ce fichier est un exemple de données à charger dans InfluxDB
+# A charger dans le bucket "metadata" de InfluxDB
+
+# A charger pour marquer le démarrage de la session
+# format: (attention aux espaces)
+# measurement,tag1=value1,tag2=value2 field1=value1,field2=value2
+# timestamp mis automatiquement
+session,session_id=CHL01 comment="Expérimentation CHL Matin",start=true
+
+# == A définir avant le début de la session ==
+# On définit les sujets suivis dans la session
+# Doit correspondre à la configuration des beacons (beacons_config.py)
+subject,session_id=CHL01,person_id=Djalal,deviceuuid=HFrhKp8clb,jobTitle=Doctorant,gender=M comment="Commentaire Djalal",birthYear=2000,seniority=5
+subject,session_id=CHL01,person_id=Maeva,deviceuuid=HFrhKp8clb,jobTitle=Etudiante,gender=F comment="Commentaire Maeva",birthYear=2001,seniority=2
+subject,session_id=CHL01,person_id=Cherifa,deviceuuid=RrN2ZMtvu6,jobTitle=Etudiante,gender=F comment="Commentaire Cherifa",birthYear=2001,seniority=2
+subject,session_id=CHL01,person_id=Therese,deviceuuid=RrN2ZMtvu6,jobTitle=Etudiante,gender=F comment="Commentaire Therese",birthYear=2001,seniority=2
+
+# On définit les pièces où sont les capteurs
+# Doit correspondre à la config des raspberry (hostname ou variable d'environnement si plusieurs capteurs par pièce)
+room,session_id=CHL01,room_id=chambre type="Chambre domicile",comment="Chambre CHL"
+room,session_id=CHL01,room_id=cabinet type="Bureau",comment="Cabinet médecin"
+room,session_id=CHL01,room_id=pharmacie type="Pharmacie officine",comment="Pharmacie CHL"
+room,session_id=CHL01,room_id=chambre2 type="Chambre Hôpital",comment="Chambre Hôpital CHL"
+room,session_id=CHL01,room_id=bloc type="Bloc opératoire",comment="Bloc opératoire CHL"
+room,session_id=CHL01,room_id=reunion type="Salle de réunion",comment="Salle de réunion CHL"
+
+# == On peut renseigner ça après la session ==
+# Emploi du temps des sujets dans la semaine précédente
+
+schedule,session_id=CHL01,person_id=Djalal,day=2025-10-16 start="08:00",end="12:00"
+schedule,session_id=CHL01,person_id=Maeva,day=2025-10-16 start="08:00",end="12:00"
+schedule,session_id=CHL01,person_id=Cherifa,day=2025-10-16 start="08:00",end="12:00"
+schedule,session_id=CHL01,person_id=Therese,day=2025-10-16 start="08:00",end="12:00"
+
+# Infos sur les patients (niveau GIR)
+patient,session_id=CHL01,room_id=chambre gir=4
+patient,session_id=CHL01,room_id=chambre2 gir=3
+
+# == A charger pour marquer la fin de la session ==
+session,session_id=CHL01 comment="Commentaire fin de session",start=false
