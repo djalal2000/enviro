@@ -24,8 +24,13 @@ from spool import Spool
 
 spec = importlib.util.spec_from_file_location("proxy", SRC / "mqttProxy/main.py")
 proxy = importlib.util.module_from_spec(spec)
-with patch.dict(sys.modules, servers=SimpleNamespace(INFLUXDB_ORG="test", MQTT_BROKER="localhost", MQTT_PORT=18883)):
+# Replace only the configuration module. Restoring all of sys.modules here
+# would unload the InfluxDB client and create two distinct Point classes.
+sys.modules["servers"] = SimpleNamespace(INFLUXDB_ORG="test", MQTT_BROKER="localhost", MQTT_PORT=18883)
+try:
     spec.loader.exec_module(proxy)
+finally:
+    del sys.modules["servers"]
 
 
 class Reliability(unittest.IsolatedAsyncioTestCase):
