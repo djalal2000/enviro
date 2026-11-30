@@ -1,6 +1,6 @@
 """Run with a local disposable Mosquitto on localhost:18883."""
 import asyncio
-from datetime import datetime, timezone
+from datetime import datetime
 import importlib.util
 import json
 import os
@@ -8,7 +8,6 @@ from pathlib import Path
 import sys
 import tempfile
 import threading
-import time
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
@@ -116,6 +115,29 @@ class Reliability(unittest.IsolatedAsyncioTestCase):
         self.assertIn("temperature=22i", lines[0])
         self.assertTrue(lines[0].endswith(" 1767323045123456000"))
         self.assertIsNone(recovered.first())
+
+    @unittest.skipUnless(os.environ.get("PEMESA_TEST_INFLUX"), "requires disposable InfluxDB")
+    def test_replay_into_existing_integer_series(self):
+        from influxdb_client import InfluxDBClient, Point, WritePrecision
+        from influxdb_client.client.write_api import SYNCHRONOUS
+        stamp = "2026-01-02T03:04:05.123456+00:00"
+        data = dict(room_id="Bureau", sensor_type="test", measured_at=stamp, temperature=22.78)
+        point, bucket = proxy.temperature_to_influxdb(data)
+        with InfluxDBClient(url="http://localhost:8086", token="ephemeral-runner-token", org="test") as db:
+            writer = db.write_api(write_options=SYNCHRONOUS)
+            old = (Point("temperature").tag("room_id","Bureau").tag("sensor_type","test")
+                   .field("temperature",21).time("2026-01-02T03:04:04Z", WritePrecision.NS))
+            writer.write(bucket, "test", old)
+            writer.write(bucket, "test", point)
+            writer.write(bucket, "test", point)
+            tables = db.query_api().query('''from(bucket:"environment")
+                |> range(start:2026-01-02T03:04:05Z, stop:2026-01-02T03:04:06Z)
+                |> filter(fn:(r) => r._measurement == "temperature" and r.room_id == "Bureau")''')
+            records = [record for table in tables for record in table.records]
+            self.assertEqual(len(records), 2)
+            self.assertEqual({r.get_field(): r.get_value() for r in records},
+                             {"temperature":22, "temperature_precise":22.78})
+            self.assertTrue(all(r.get_time() == datetime.fromisoformat(stamp) for r in records))
 
     def test_legacy_and_invalid_messages(self):
         queue = Spool("proxy")
