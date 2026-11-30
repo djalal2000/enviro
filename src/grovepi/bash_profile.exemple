@@ -1,0 +1,11 @@
+# Démarre le scan des capteurs à chaque login
+if [ ! -f ~/.sensors_running ]; then
+	# touch fag file to prevent re-running
+	touch ~/.sensors_running
+	# Execute your script
+	nmcli dev wifi list
+	nmcli dev wifi connect "AGIR_RESIDENT" password "@gir-2023"
+    ~/pemesaEHPAD/src/grovepi/main.sh
+	# clear flag
+	rm ~/.sensors_running
+fi

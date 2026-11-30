@@ -1,0 +1,35 @@
+# Format "line protocol" de influxDB
+# cf. https://docs.influxdata.com/influxdb/v2.0/reference/syntax/line-protocol/
+# Ce fichier est un exemple de données à charger dans InfluxDB
+# A charger dans le bucket "metadata" de InfluxDB
+
+# A charger pour marquer le démarrage de la session
+# format: (attention aux espaces)
+# measurement,tag1=value1,tag2=value2 field1=value1,field2=value2
+# timestamp mis automatiquement
+session,session_id=AGIR01 comment="Commentaire début de session",start=true
+
+# == A définir avant le début de la session ==
+# On définit les sujets suivis dans la session
+# Doit correspondre à la configuration des beacons (beacons_config.py)
+subject,session_id=AGIR01,person_id=AS2,jobTitle=Aide\ Soignante,gender=F comment="Commentaire du sujet2",birthYear=2000,seniority=5
+subject,session_id=AGIR01,person_id=AS1,jobTitle=Aide\ Soignante,gender=M comment="Commentaire du sujet1",birthYear=2001,seniority=2
+
+# On définit les pièces où sont les capteurs
+# Doit correspondre à la config des raspberry (hostname ou variable d'environnement si plusieurs capteurs par pièce)
+room,session_id=AGIR01,room_id=patient_room01 type="Lieu de la pièce",comment="Commentaire de la pièce"
+room,session_id=AGIR01,room_id=dining_room type="Réfectoire",comment="Très bruyant"
+
+# == On peut renseigner ça après la session ==
+# Emploi du temps des sujets dans la semaine précédente
+
+schedule,session_id=AGIR01,person_id=AS2,day=2023-10-01 start="08:00",end="12:00"
+schedule,session_id=AGIR01,person_id=AS2,day=2023-10-02 start="08:00",end="12:00"
+schedule,session_id=AGIR01,person_id=AS1,day=2023-10-01 start="08:00",end="12:00"
+schedule,session_id=AGIR01,person_id=AS1,day=2023-10-02 start="08:00",end="12:00"
+
+# Infos sur les patients (niveau GIR)
+patient,session_id=AGIR01,room_id=patient_room01 gir=4
+
+# == A charger pour marquer la fin de la session ==
+session,session_id=AGIR01 comment="Commentaire fin de session",start=false

@@ -1,0 +1,13 @@
+# Démarre le scan des capteurs à chaque login
+if [ ! -f ~/.sensors_running ]; then
+	# touch fag file to prevent re-running
+	touch ~/.sensors_running
+	# Execute your script
+	nmcli dev wifi list
+	# nmcli dev wifi connect "AGIR_RESIDENT" password "@gir-2023"
+    nmcli dev wifi connect "JFC" password "JFC-PEMSEA"
+    # Démarre le scan des capteurs + proximité à chaque login
+    ~/python/pemesaEHPAD/src/pimoroni/main.sh
+	# clear flag
+	rm ~/.sensors_running
+fi
