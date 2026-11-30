@@ -1,6 +1,7 @@
 """Run with a local disposable Mosquitto on localhost:18883."""
 import asyncio
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
+import time
 import importlib.util
 import json
 import os
@@ -8,16 +9,16 @@ from pathlib import Path
 import sys
 import tempfile
 import threading
-from types import SimpleNamespace
+from types import ModuleType, SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import mock_open, patch
 
 from aiomqtt import Client
 import paho.mqtt.client as mqtt
 
 SRC = Path(__file__).resolve().parents[1] / "src"
 sys.path[:0] = [str(SRC), str(SRC / "enviroplus")]
-from async_enviroplus import Channel, enviro_sensors
+from async_enviroplus import Channel, devices, enviro_sensors
 from delivery import StationDelivery
 from spool import Spool
 
@@ -34,6 +35,23 @@ class Reliability(unittest.IsolatedAsyncioTestCase):
         env = patch.dict(os.environ, PEMESA_STATE_DIR=state.name)
         env.start()
         self.addCleanup(env.stop)
+
+    def test_temperature_history_and_zero_microphone_samples(self):
+        bme_module = ModuleType("bme280")
+        bme_module.BME280 = lambda: SimpleNamespace(get_temperature=lambda: 25.0)
+        noise_module = ModuleType("enviroplus.noise")
+        amplitude = iter([0.0, 1.0 / 64])
+        noise_module.Noise = lambda: SimpleNamespace(get_noise_profile=lambda: (0,0,0,next(amplitude)))
+        cpu = [30, 35, 40, 45, 50, 55]
+        streams = [mock_open(read_data=str(value * 1000)).return_value for value in cpu]
+        with patch.dict(sys.modules, {"bme280":bme_module, "enviroplus":ModuleType("enviroplus"),
+                                      "enviroplus.noise":noise_module}), patch("builtins.open", side_effect=streams):
+            fast, _ = devices()
+            channels = {name:channel for name, _, channel in fast}
+            readings = [channels["temperature"].read() for _ in cpu]
+            self.assertAlmostEqual(readings[-1], 25 - (45 - 25) / 1.65)
+            self.assertIsNone(channels["noise"].read())
+            self.assertEqual(channels["noise"].read(), 0.0)
 
     async def test_sensor_failure_preserves_other_channels(self):
         def bad():
@@ -120,20 +138,25 @@ class Reliability(unittest.IsolatedAsyncioTestCase):
     def test_replay_into_existing_integer_series(self):
         from influxdb_client import InfluxDBClient, Point, WritePrecision
         from influxdb_client.client.write_api import SYNCHRONOUS
-        stamp = "2026-01-02T03:04:05.123456+00:00"
+        now = datetime.now(timezone.utc) - timedelta(seconds=2)
+        stamp = now.isoformat()
         data = dict(room_id="Bureau", sensor_type="test", measured_at=stamp, temperature=22.78)
         point, bucket = proxy.temperature_to_influxdb(data)
         with InfluxDBClient(url="http://localhost:8086", token="ephemeral-runner-token", org="test") as db:
             writer = db.write_api(write_options=SYNCHRONOUS)
             old = (Point("temperature").tag("room_id","Bureau").tag("sensor_type","test")
-                   .field("temperature",21).time("2026-01-02T03:04:04Z", WritePrecision.NS))
+                   .field("temperature",21).time(now - timedelta(minutes=10), WritePrecision.NS))
             writer.write(bucket, "test", old)
             writer.write(bucket, "test", point)
             writer.write(bucket, "test", point)
-            tables = db.query_api().query('''from(bucket:"environment")
-                |> range(start:2026-01-02T03:04:05Z, stop:2026-01-02T03:04:06Z)
-                |> filter(fn:(r) => r._measurement == "temperature" and r.room_id == "Bureau")''')
-            records = [record for table in tables for record in table.records]
+            for _ in range(20):
+                tables = db.query_api().query('''from(bucket:"environment")
+                    |> range(start:-5m)
+                    |> filter(fn:(r) => r._measurement == "temperature" and r.room_id == "Bureau")''')
+                records = [record for table in tables for record in table.records]
+                if records:
+                    break
+                time.sleep(0.25)
             self.assertEqual(len(records), 2)
             self.assertEqual({r.get_field(): r.get_value() for r in records},
                              {"temperature":22, "temperature_precise":22.78})
