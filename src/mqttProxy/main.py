@@ -4,10 +4,13 @@ import logging
 import json
 from datetime import datetime, timezone
 import uuid
+import re
+import threading
 import paho.mqtt.client as mqtt
 from influxdb_client import InfluxDBClient, Point, WritePrecision
 from influxdb_client.client.write_api import SYNCHRONOUS
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))  # Adjust path to import from parent directory
+from spool import Spool
 from servers import * # Importing the servers module for MQTT broker and influxdb configuration
 
 logging.basicConfig(
@@ -35,7 +38,7 @@ def gas_to_influxdb(data):
         .field("nh3", float(data["nh3"])) \
         .field("oxidising", float(data["oxidising"])) \
         .field("reducing", float(data["reducing"])) \
-        .time(datetime.now(timezone.utc), WritePrecision.NS)
+        .time(data["measured_at"], WritePrecision.NS)
     return point, "environment"
 
 def particulates_to_influxdb(data):
@@ -62,7 +65,7 @@ def particulates_to_influxdb(data):
         .field("particles_2.5um", int(data["particles_2.5um"])) \
         .field("particles_5.0um", int(data["particles_5.0um"])) \
         .field("particles_10um", int(data["particles_10um"])) \
-        .time(datetime.now(timezone.utc), WritePrecision.NS)
+        .time(data["measured_at"], WritePrecision.NS)
     return point, "environment"
 
 def air_quality_to_influxdb(data):
@@ -78,7 +81,8 @@ def air_quality_to_influxdb(data):
         .tag("room_id", data["room_id"]) \
         .tag("sensor_type", data["sensor_type"]) \
         .field("air_quality", int(data["air_quality"])) \
-        .time(datetime.now(timezone.utc), WritePrecision.NS)
+        .field("air_quality_precise", float(data["air_quality"])) \
+        .time(data["measured_at"], WritePrecision.NS)
     return point, "environment"
 
 def pressure_to_influxdb(data):
@@ -94,7 +98,7 @@ def pressure_to_influxdb(data):
         .tag("room_id", data["room_id"]) \
         .tag("sensor_type", data["sensor_type"]) \
         .field("pressure", float(data["pressure"])) \
-        .time(datetime.now(timezone.utc), WritePrecision.NS)
+        .time(data["measured_at"], WritePrecision.NS)
     return point, "environment"
 
 def temperature_to_influxdb(data):
@@ -110,7 +114,8 @@ def temperature_to_influxdb(data):
         .tag("room_id", data["room_id"]) \
         .tag("sensor_type", data["sensor_type"]) \
         .field("temperature", int(data["temperature"])) \
-        .time(datetime.now(timezone.utc), WritePrecision.NS)
+        .field("temperature_precise", float(data["temperature"])) \
+        .time(data["measured_at"], WritePrecision.NS)
     return point, "environment"
 
 def humidity_to_influxdb(data):
@@ -126,7 +131,8 @@ def humidity_to_influxdb(data):
         .tag("room_id", data["room_id"]) \
         .tag("sensor_type", data["sensor_type"]) \
         .field("humidity", int(data["humidity"])) \
-        .time(datetime.now(timezone.utc), WritePrecision.NS)
+        .field("humidity_precise", float(data["humidity"])) \
+        .time(data["measured_at"], WritePrecision.NS)
     return point, "environment"
 
 def light_to_influxdb(data):
@@ -142,7 +148,8 @@ def light_to_influxdb(data):
         .tag("room_id", data["room_id"]) \
         .tag("sensor_type", data["sensor_type"]) \
         .field("light", int(data["light"])) \
-        .time(datetime.now(timezone.utc), WritePrecision.NS)
+        .field("light_precise", float(data["light"])) \
+        .time(data["measured_at"], WritePrecision.NS)
     return point, "environment"
 
 def noise_to_influxdb(data):
@@ -158,7 +165,8 @@ def noise_to_influxdb(data):
         .tag("room_id", data["room_id"]) \
         .tag("sensor_type", data["sensor_type"]) \
         .field("noise", int(data["noise"])) \
-        .time(datetime.now(timezone.utc), WritePrecision.NS)
+        .field("noise_precise", float(data["noise"])) \
+        .time(data["measured_at"], WritePrecision.NS)
     return point, "environment"
 
 
@@ -175,39 +183,66 @@ def proximity_to_influxdb(data):
         .tag("room_id", data["room_id"]) \
         .tag("person_id", data["person_id"]) \
         .field("RSSI", int(data["RSSI"])) \
-        .time(datetime.now(timezone.utc), WritePrecision.NS)
+        .time(data["measured_at"], WritePrecision.NS)
     return point, "proximity"
 
 # Callback when the client connects to the MQTT broker
 def on_connect(client, userdata, flags, rc, properties=None):
     if rc == 0:
         logging.info(f"Connected to MQTT broker {MQTT_BROKER} on port {MQTT_PORT}")
-        client.subscribe(MQTT_TOPIC)
+        client.subscribe(MQTT_TOPIC, qos=1)
     else:
         logging.error(f"Connection failed with code {rc}")
 
 # Callback when a message is received from the MQTT broker
 def on_message(client, userdata, msg):
+    formatter = formatters.get(msg.topic)
+    if formatter is None:
+        return
     try:
-        # Decode the payload
-        payload = msg.payload.decode("utf-8")
-        logging.info(f"Received message on topic {msg.topic}: {payload}")
+        data = json.loads(msg.payload)
+        stamp = data.get("measured_at")
+        if stamp is None:
+            measured = datetime.now(timezone.utc)
+        else:
+            measured = datetime.fromisoformat(stamp.replace("Z", "+00:00"))
+            if measured.tzinfo is None:
+                raise ValueError("measured_at requires a timezone")
+        data["measured_at"] = measured.astimezone(timezone.utc).isoformat()
+        # Validate before a malformed message can enter the durable queue.
+        formatter(data)
+        payload = json.dumps(data, allow_nan=False)
+    except (ValueError, KeyError, TypeError, OverflowError, AttributeError) as error:
+        logging.warning("Invalid measurement on %s: %s", msg.topic, error)
+        return
+    userdata.put(msg.topic, payload)
+    event = data.get("event_id")
+    reply = data.get("reply_id")
+    if all(isinstance(value, str) and re.fullmatch(r"[a-f0-9]{32}", value)
+           for value in (event, reply)):
+        client.publish("pemesa/ack/" + reply, event, qos=1)
 
-        # Parse the JSON payload (assuming the payload is JSON)
-        data = json.loads(payload)
-        formatter = formatters.get(msg.topic)
-        if formatter is None:
-            logging.info(f"No formatter found for topic {msg.topic}")
-            return
 
-        point, bucket = formatter(data)
-
-        # Write to InfluxDB
-        write_api.write(bucket, INFLUXDB_ORG, point)
-        logging.info("Data written to InfluxDB")
-
-    except Exception as e:
-        logging.error(f"Error processing message: {e}")
+def drain(write_api, stop):
+    queue = Spool("proxy")
+    try:
+        while not stop.is_set():
+            row = queue.first()
+            if row is None:
+                stop.wait(0.25)
+                continue
+            key, topic, payload = row
+            point, bucket = formatters[topic](json.loads(payload))
+            try:
+                write_api.write(bucket, INFLUXDB_ORG, point)
+            except Exception as error:
+                logging.warning("InfluxDB write deferred for %s: %s", topic, error)
+                queue.defer(key)
+                stop.wait(1)
+            else:
+                queue.remove(key)
+    finally:
+        queue.close()
 
 # Les formateurs pour influxdb
 # Clé : le topic mqtt
@@ -224,34 +259,29 @@ formatters = {
     "pemesa/particulates": particulates_to_influxdb,
 }
 
-# Set up InfluxDB client
+def main():
+    queue = Spool("proxy")
+    stop = threading.Event()
+    with InfluxDBClient(url=INFLUXDB_URL, token=INFLUXDB_TOKEN, org=INFLUXDB_ORG) as influx:
+        writer = influx.write_api(write_options=SYNCHRONOUS)
+        client = mqtt.Client(client_id=MQTT_CLIENT_ID, userdata=queue,
+                             callback_api_version=mqtt.CallbackAPIVersion.VERSION2,
+                             protocol=mqtt.MQTTv5)
+        client.on_connect = on_connect
+        client.on_message = on_message
+        worker = threading.Thread(target=drain, args=(writer, stop))
+        worker.start()
+        try:
+            client.connect_async(MQTT_BROKER, MQTT_PORT, keepalive=60)
+            client.loop_forever(retry_first_connection=True)
+        except KeyboardInterrupt:
+            pass
+        finally:
+            stop.set()
+            client.disconnect()
+            worker.join()
+            queue.close()
 
-try:
-    influxdb_client = InfluxDBClient(url=INFLUXDB_URL, token=INFLUXDB_TOKEN, org=INFLUXDB_ORG)
-    write_api = influxdb_client.write_api(write_options=SYNCHRONOUS)
-    logging.info(f"Connected to InfluxDB at {INFLUXDB_URL}")
-except Exception as e:
-    logging.error(f"Failed to connect to InfluxDB: {e}")
-    sys.exit(1)
 
-
-# Set up MQTT client
-mqtt_client = mqtt.Client(client_id=MQTT_CLIENT_ID, callback_api_version=mqtt.CallbackAPIVersion.VERSION2, protocol=mqtt.MQTTv5)
-mqtt_client.on_connect = on_connect
-mqtt_client.on_message = on_message
-
-# Connect to MQTT broker
-try:
-    mqtt_client.connect(MQTT_BROKER, MQTT_PORT, keepalive=60)
-except Exception as e:
-    logging.error(f"Failed to connect to MQTT broker: {e}")
-    sys.exit(1)
-
-# Start the MQTT loop
-try:
-    mqtt_client.loop_forever()
-except KeyboardInterrupt:
-    logging.info("Disconnecting...")
-    mqtt_client.disconnect()
-    influxdb_client.close()
-    logging.info("Disconnected")
+if __name__ == "__main__":
+    main()

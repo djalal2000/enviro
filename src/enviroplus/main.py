@@ -4,13 +4,15 @@ import os
 import logging
 import asyncio
 import socket
-from aiomqtt import Client, MqttError
-from datetime import datetime
+
+
 import signal # For graceful shutdown
 
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))  # Adjust path to import from parent directory
 from async_proximity import proximity_sensor
 from async_enviroplus import enviro_sensors
+from delivery import StationDelivery
+from spool import Spool
 from servers import * # Importing the servers module for MQTT broker configuration
 from display import display_message, close_display  # Importing the display function
 
@@ -44,25 +46,18 @@ async def main():
     signal.signal(signal.SIGTERM, handle_signal) # Handle termination signals
     
             
-    # Initialize MQTT client
-    # Use an 'async with' block for automatic cleanup
+    queue = Spool("enviro")
+    delivery = StationDelivery(queue)
     try:
-        async with Client(MQTT_BROKER, MQTT_PORT, keepalive=MQTT_KEEPALIVE_INTERVAL) as client:
-            logging.info(f"Connecting to MQTT broker at {MQTT_BROKER}:{MQTT_PORT} with keepalive {MQTT_KEEPALIVE_INTERVAL} seconds.")
-            display_message("Running", color=GREEN)  # Display startup message
-            await asyncio.gather(
-                proximity_sensor(client ,room_id, shutdown_event),  # Proximity sensor loop
-                enviro_sensors(client, room_id, shutdown_event),  # Enviro sensors loop
-                return_exceptions=True)  # Handle exceptions in tasks
-        # The 'async with' block handles client.close() automatically
-    except MqttError as e:
-        display_message("MQTT Error", color=RED)  # Display error message
-        logging.error(f"MQTT error: {e} connecting to {MQTT_BROKER}:{MQTT_PORT}")
-    except Exception as e:
-        display_message("Unexpected Error", color=RED)
-        logging.error(f"An unexpected error occurred: {e}") 
+        display_message("Running", color=GREEN)
+        await asyncio.gather(
+            enviro_sensors(delivery, room_id, shutdown_event),
+            proximity_sensor(delivery, room_id, shutdown_event),
+            delivery.run(MQTT_BROKER, MQTT_PORT, MQTT_KEEPALIVE_INTERVAL, shutdown_event),
+        )
     finally:
-        logging.info("Exiting main loop.")
+        shutdown_event.set()
+        queue.close()
 
 if __name__ == "__main__":
     logging.info("""main.py - Print readings from the enviro & beacons sensor.
