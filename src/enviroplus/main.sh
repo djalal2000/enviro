@@ -1,14 +1,23 @@
 #!/bin/bash
-# Give Wi-Fi time to reconnect after boot.
-sleep 5
+set -e
 
-cd "$(dirname "$0")"
+if [[ ${1:-} != --service ]] && command -v systemd-escape >/dev/null; then
+    unit=$(systemd-escape --template=pemesa-enviro@.service "$(id -un)")
+    if systemctl is-enabled --quiet "$unit" 2>/dev/null; then
+        echo "Collection is managed by $unit."
+        exit 0
+    fi
+fi
 
-echo "Current directory: $(pwd)"
+cd -P -- "$(dirname -- "$0")"
+if ! GIT_TERMINAL_PROMPT=0 timeout -k 2s 15s git pull --ff-only; then
+    echo "Update unavailable; starting the installed version." >&2
+fi
 
-echo "Pulling current version"
-git pull
+python=${PEMESA_PYTHON:-"$HOME/.virtualenvs/pimoroni/bin/python3"}
+if [[ -z ${PEMESA_PYTHON:-} && ! -x "$python" ]]; then
+    python=python3
+fi
 
-source ~/.virtualenvs/pimoroni/bin/activate
-echo starting sensors for room_id: ${ROOM_ID:-$(hostname)}
-python3 main.py
+echo "Starting sensors for room_id: ${ROOM_ID:-$(hostname)}"
+exec "$python" main.py

@@ -1,0 +1,15 @@
+[Unit]
+Description=PEMESA Enviro collection (%I)
+After=network.target bluetooth.target
+
+[Service]
+Type=simple
+User=%I
+WorkingDirectory=~
+EnvironmentFile=-/etc/default/pemesa-enviro
+ExecStart=/bin/bash .local/share/pemesa-enviro/station/main.sh --service
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target
