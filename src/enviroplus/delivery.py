@@ -33,11 +33,14 @@ class StationDelivery:
             data = json.loads(payload)
             data["reply_id"] = self.reply_id
             await client.publish(topic, json.dumps(data), qos=1)
+
             async def acknowledgment():
                 async for message in messages:
                     if message.payload == data["event_id"].encode():
                         return
                 raise MqttError("MQTT stream ended before acknowledgment")
+
+            # Keep the queued event until the proxy confirms receipt.
             await asyncio.wait_for(acknowledgment(), timeout=10)
             self.queue.remove(key)
 
