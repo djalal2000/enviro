@@ -232,7 +232,8 @@ def drain(write_api, stop):
                 stop.wait(0.25)
                 continue
             key, topic, payload = row
-            point, bucket = formatters[topic](json.loads(payload))
+            data = json.loads(payload)
+            point, bucket = formatters[topic](data)
             try:
                 write_api.write(bucket, INFLUXDB_ORG, point)
             except Exception as error:
@@ -241,6 +242,11 @@ def drain(write_api, stop):
                 stop.wait(1)
             else:
                 queue.remove(key)
+                reading = topic.removeprefix("pemesa/")
+                if reading == "temperature":
+                    reading = f"temperature={data['temperature']} °C"
+                logging.info("InfluxDB OK | pièce=%s | %s | mesurée à %s",
+                             data["room_id"], reading, data["measured_at"])
     finally:
         queue.close()
 
