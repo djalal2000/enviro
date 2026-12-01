@@ -1,7 +1,7 @@
 name: Test de la collecte Enviro
 on:
   push:
-    branches: [fiabilite/collecte-enviro, main]
+    branches: [enviro]
   pull_request:
 permissions:
   contents: read
